@@ -200,8 +200,12 @@ function closeRoom(){Object.keys(CONN).forEach(k=>{try{CONN[k].send({t:"closed"}
 /* ---------- histórico ---------- */
 function recordGame(r){const h=LS.get("hb_hist",[]);if(h.some(x=>x.gid==r.gid))return;h.unshift(r);LS.set("hb_hist",h.slice(0,100))}
 /* ---------- sala online: anfitrião ---------- */
-function loadPeer(cb){if(window.Peer)return cb();const s=document.createElement("script");s.src="peerjs.min.js";s.onload=cb;s.onerror=()=>{if(G)G.rooming=false;toast("Sem ligação à internet para a sala online.")};document.head.appendChild(s)}
-function openRoom(){G.rooming=true;draw();loadPeer(()=>{if(!G.code)G.code=genCode();try{hostPeer&&hostPeer.destroy()}catch(e){}
+// servidor intermédio (TURN): só é usado quando dois telemóveis não conseguem ligar-se diretamente. Esta chave é a pública, própria para o front end.
+const TURN="https://beathunch.metered.live/api/v1/turn/credentials?apiKey=61f7cd81ca1e545b3a6a7616835edf0b14bb";let iceAt=0;
+async function loadIce(){if(window.PEER_CFG||Date.now()-iceAt<6e5)return;let l=[{urls:"stun:stun.l.google.com:19302"}];const ab=new AbortController(),to=setTimeout(()=>ab.abort(),5000);
+ try{const r=await fetch(TURN,{signal:ab.signal}),j=r.ok?await r.json():null;if(Array.isArray(j)&&j.length){l=l.concat(j);iceAt=Date.now()}}catch(e){}clearTimeout(to);PCFG.config={iceServers:l}}
+function loadPeer(done){const cb=()=>loadIce().then(done);if(window.Peer)return cb();const s=document.createElement("script");s.src="peerjs.min.js";s.onload=cb;s.onerror=()=>{if(G)G.rooming=false;toast("Sem ligação à internet para a sala online.")};document.head.appendChild(s)}
+function openRoom(){G.rooming=true;draw();loadPeer(()=>{if(!G||!G.rooming)return;if(!G.code)G.code=genCode();try{hostPeer&&hostPeer.destroy()}catch(e){}
  const p=hostPeer=new Peer("bde-"+G.code,PCFG);
  p.on("open",()=>{G.online=true;G.rooming=false;G.retry=0;draw()});
  p.on("connection",c=>{c.on("data",d=>hostMsg(c,d));c.on("close",()=>hostLeft(c));c.on("error",()=>hostLeft(c))});
@@ -218,7 +222,7 @@ function pushAll(){G.players.forEach(p=>{const c=CONN[p.token];if(c&&c.open){try
 function doJoin(){const c=($("jc").value||"").toUpperCase().replace(/[^A-Z]/g,""),n=($("jn").value||"").trim().slice(0,16);
  if(c.length!=4)return toast("O código tem 4 letras.");if(!n)return toast("Escreve o teu nome.");
  SET.name=n;LS.set("hb_set",SET);GS={code:c,name:n,token:(GS&&GS.code==c&&GS.token)||rnd(12)};V=null;A.nf=0;A.s="guest";connectGuest();wake()}
-function connectGuest(){A.st="conn";A.gdone=false;draw();loadPeer(()=>{try{guestPeer&&guestPeer.destroy()}catch(e){}
+function connectGuest(){A.st="conn";A.gdone=false;draw();loadPeer(()=>{if(!GS)return;try{guestPeer&&guestPeer.destroy()}catch(e){}
  const p=guestPeer=new Peer(undefined,PCFG);
  p.on("open",()=>{if(guestPeer!=p)return;const c=A.conn=p.connect("bde-"+GS.code,{reliable:true});
   c.on("open",()=>{c.send({t:"join",token:GS.token,name:GS.name})});
@@ -636,7 +640,7 @@ function ansBox(k,dis){const v=norm(V.ans||""),ch=(o)=>'<div class="seg two">'+o
  if(k.k=="dec")return'<div class="decs">'+[50,60,70,80,90,0,10,20].map(d=>{const t="Anos "+(d<30?2000+d:1900+d);return'<button '+(dis?"disabled ":"")+'class="'+(norm(t)==v?"on":"")+'" onclick="pick(\''+t+'\')">'+(d<30?2000+d:d)+'</button>'}).join("")+'</div>';
  return'<label for="ans" class="vh">A tua resposta</label><input id="ans" class="inp big" '+(/^y/.test(k.k)?'inputmode="numeric" ':'')+'placeholder="'+(/^y/.test(k.k)?"1987":"Escreve aqui")+'" value="'+esc(V.ans||"")+'" oninput="typeAns(this.value)" autocomplete="off" maxlength="60" '+(dis?"disabled":"")+'>'}
 function guest(){
- if(!V){const m=A.st=="nf"?["Não encontro essa sala","Confirma o código com o DJ. Continuo a tentar."]:A.st=="lost"?["Perdi a ligação","A tentar voltar à sala."]:["A entrar na sala "+esc(GS?GS.code:""),"Demora uns segundos."];
+ if(!V){const m=A.st=="nf"?["Não encontro essa sala","Confirma o código com o DJ. Continuo a tentar."]:A.st=="lost"?["Não consegui ligar-me à sala","Continuo a tentar. Se não der, experimentem usar o mesmo Wi-Fi."]:["A entrar na sala "+esc(GS?GS.code:""),"Demora uns segundos."];
   return slot("big")+'<h2 class="ct">'+m[0]+'</h2><p class="ct">'+m[1]+'</p><button class="b w" onclick="connectGuest()">Tentar agora</button><button class="lk" onclick="leaveRoom()">Desistir</button>'}
  const C=cs(V.mode),ph=V.phase,k=V.cat!=null?C[V.cat]:null;let h='<div class="strip"><b>'+(V.round?"Ronda "+V.round:"Sala "+esc(V.code))+'</b><span>'+(A.st=="lost"?"A religar…":esc(V.name))+'</span></div><section class="deck">';
  if(ph=="lobby")h+=slot("big")+'<h2 class="ct">Estás dentro!</h2><p class="ct">O DJ começa quando estiverem todos.</p><div class="wait">'+V.board.map(b=>av(b.n,b.me?"yay":"")).join("")+'</div>';
